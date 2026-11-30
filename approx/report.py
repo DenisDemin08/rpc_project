@@ -1,10 +1,5 @@
-# -*- coding: utf-8 -*-
-"""Формирование markdown-фрагментов и обновление notes.md.
-
-Содержит только «бумажную» работу — без numpy-вычислений и без GDAL.
-"""
-
 import os
+import platform
 import numpy as np
 
 
@@ -49,6 +44,22 @@ def stage4_notes(results):
     for r in results:
         md += row(r)
     return md
+
+
+def stage5_notes(results, cuda_avail, device_name):
+    md = " Этап 5. Нейросеть на полной цепочке\n\n"
+    f32 = [r for r in results if r['hidden'] == [64, 64, 64] and r['dtype'] == 'f32']
+    f64 = [r for r in results if r['hidden'] == [64, 64, 64] and r['dtype'] == 'f64']
+    md += "Сравнение float32 и float64 для MLP(64-64-64):\n"
+    for r in f32 + f64:
+        md += (f"- {r['name']}: max(test)={r['test_stats']['max']:.6f}, "
+               f"max(border)={r['border_stats']['max']:.6f}\n")
+    md += f"\nПараметры компьютера:\n- CUDA доступна: {cuda_avail}\n"
+    if cuda_avail:
+        md += f"- Видеокарта: {device_name}\n"
+    md += f"- Процессор: {platform.processor()}\n"
+    return md
+
 
 def write_stage4_report(results, path='results/04_report.md'):
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
