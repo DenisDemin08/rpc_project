@@ -1,3 +1,6 @@
+# -*- coding: utf-8 -*-
+"""Формирование markdown-фрагментов и обновление notes.md."""
+
 import os
 import platform
 import numpy as np
@@ -58,6 +61,35 @@ def stage5_notes(results, cuda_avail, device_name):
     if cuda_avail:
         md += f"- Видеокарта: {device_name}\n"
     md += f"- Процессор: {platform.processor()}\n"
+    return md
+
+
+def stage5_extra_notes(results):
+    if not results:
+        return " Нет данных бенчмарка.\n"
+
+    gdal_res = next((r for r in results if 'GDAL' in r['name']), None)
+    mlps = [r for r in results if 'GDAL' not in r['name']]
+    
+    fastest_mlp = min(mlps, key=lambda x: x['time']) if mlps else None
+
+    md = " Доп. Этап 5. Бенчмарк инференса (MLP vs GDAL)\n\n"
+    
+    if gdal_res and fastest_mlp:
+        speedup = gdal_res['time'] / fastest_mlp['time']
+        md += f"Самая быстрая нейросеть: **{fastest_mlp['name']}** (ускорение в **{speedup:.1f} раз** по сравнению с GDAL).\n\n"
+
+    pts_count = 399423 
+
+    md += ("| Метод | Устройство | Точность | Время (с) | Точек/с | Max err |\n"
+           "|-------|------------|----------|-----------|---------|---------|\n")
+
+    for r in results:
+        pts_per_sec = pts_count / r['time']
+        name = r['name'].replace('ReferenceChain', 'Chain')
+        md += (f"| {name} | {r['device']} | {r['dtype']} | {r['time']:.4f} | "
+               f"{pts_per_sec:,.0f} | {r['max']:.4f} |\n")
+               
     return md
 
 

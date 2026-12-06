@@ -14,9 +14,10 @@ import approx.compare_gdal as task6
 import approx.approximation as task7
 import approx.classic as stage4_classic
 import approx.mlp as stage5_mlp
+import approx.benchmark as stage5_extra
 from approx.chain import (create_samples, plot_error_map,
                           measure_timing, plot_timing, ReferenceChain)
-from approx.report import (stage2_notes, stage4_notes, stage5_notes,
+from approx.report import (stage2_notes, stage4_notes, stage5_notes, stage5_extra_notes,
                            write_stage4_report, update_notes)
 
 
@@ -56,7 +57,8 @@ def main():
         output_dir='results',
     )
 
-    stage5_results = stage5_mlp.run(
+    # Запуск бенчмарка инференса (Доп. Этап 5)
+    stage5_extra_results = stage5_extra.run(
         rpc, height,
         utm_to_wgs84=utm_data['utm_to_wgs84'],
         grid_data=grid_data,
@@ -65,15 +67,15 @@ def main():
         models_dir='models',
     )
 
-    # Обновляем markdown-отчеты
     write_stage4_report(stage4_results, path='results/04_report.md')
     cuda_avail = torch.cuda.is_available()
     device_name = torch.cuda.get_device_name(0) if cuda_avail else '—'
     
+
     update_notes("notes.md", {
         "STAGE2": stage2_notes(samples_info, timing_results, step_info),
         "STAGE4": stage4_notes(stage4_results),
-        "STAGE5": stage5_notes(stage5_results, cuda_avail, device_name),
+        "STAGE5_EXTRA": stage5_extra_notes(stage5_extra_results), # <-- Доп. этап
     })
 
     print("\nГотово: результаты сохранены в results/ и models/")
