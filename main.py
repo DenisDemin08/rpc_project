@@ -24,15 +24,10 @@ def main():
     rpc = RPC('data/rpc.txt')
     height = rpc.HEIGHT_OFF
 
-    # task1.run(rpc, height)
-    # task2.run(rpc, height)
     utm_data = task3.run(rpc, height)
     grid_data = task4.run(rpc, height, utm_data['utm_to_wgs84'],
                           utm_data['wgs84_to_utm'])
     task5.run(rpc, height, utm_data['utm_to_wgs84'], grid_data)
-    # task6.run(rpc, height, utm_data['utm_to_wgs84'], grid_data)
-    # task7.run_approximation(rpc, height, utm_data['utm_to_wgs84'],
-    #                         utm_data['wgs84_to_utm'], grid_data)
 
     print("Эталонная цепочка, выборки и время")
 
@@ -63,23 +58,25 @@ def main():
 
     stage5_results = stage5_mlp.run(
         rpc, height,
+        utm_to_wgs84=utm_data['utm_to_wgs84'],
+        grid_data=grid_data,
         samples_path='data/samples.npz',
         output_dir='results',
         models_dir='models',
     )
 
-    # markdown
+    # Обновляем markdown-отчеты
     write_stage4_report(stage4_results, path='results/04_report.md')
     cuda_avail = torch.cuda.is_available()
     device_name = torch.cuda.get_device_name(0) if cuda_avail else '—'
+    
     update_notes("notes.md", {
         "STAGE2": stage2_notes(samples_info, timing_results, step_info),
         "STAGE4": stage4_notes(stage4_results),
         "STAGE5": stage5_notes(stage5_results, cuda_avail, device_name),
     })
 
-    print("\nГотово: results/04_report.md, results/05_table_mlp.md, "
-          "data/samples.npz, notes.md, models/")
+    print("\nГотово: результаты сохранены в results/ и models/")
 
 
 if __name__ == '__main__':
