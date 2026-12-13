@@ -43,7 +43,8 @@ class MLPApprox:
 
     def fit(self, X, Y, X_val=None, Y_val=None, epochs=200_000, batch_size=1024, lr=1e-3,
             patience=150, val_frac=0.1, log_every=100, log_path=None, 
-            best_model_path=None, resume_path=None):
+            best_model_path=None, resume_path=None, progress=True, fast_loader=False,
+            scheduler_patience=50, min_lr=1e-7):
         
         x_min = X.min(axis=0)
         x_max = X.max(axis=0)
@@ -83,23 +84,27 @@ class MLPApprox:
             Y_val_t = torch.tensor(Yn[val_idx], dtype=self.dtype, device=self.device)
 
         train_ds = TensorDataset(X_train_t, Y_train_t)
-        train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+        n_train = len(train_ds)
+        if fast_loader:
+            train_loader = None
+        else:
+            train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
 
         layer_sizes = [X.shape[1]] + self.hidden + [Y.shape[1]]
         self.model = MLP(layer_sizes).to(device=self.device, dtype=self.dtype)
 
-        # --- ЛОГИКА ВОССТАНОВЛЕНИЯ ОБУЧЕНИЯ ---
+        #ВОССТАНОВЛЕНИЯ ОБУЧЕНИЯ
         if resume_path and os.path.exists(resume_path):
             print(f"  [ВОССТАНОВЛЕНИЕ] Загрузка весов из {resume_path}")
             ckpt = torch.load(resume_path, map_location=self.device, weights_only=False)
             self.model.load_state_dict(ckpt['state_dict'])
             # Обновляем нормировку на всякий случай, если данные поменялись
             self.norm_params = ckpt['norm_params']
-        # --------------------------------------
 
         optimizer = optim.Adam(self.model.parameters(), lr=lr)
         scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-            optimizer, mode='min', factor=0.5, patience=50, min_lr=1e-7
+            optimizer, mode='min', factor=0.5, patience=scheduler_patience,
+            min_lr=min_lr
         )
         criterion = nn.MSELoss()
 
@@ -126,26 +131,38 @@ class MLPApprox:
 
         arch_str = '-'.join(map(str, self.hidden))
         desc = f"MLP({arch_str}) {str(self.dtype).replace('torch.', '')} {self.device}"
-        pbar = tqdm(
-            range(1, epochs + 1), desc=desc, unit="эп.",
-            dynamic_ncols=True, smoothing=0.01, mininterval=1.0,
-        )
+        if progress:
+            pbar = tqdm(
+                range(1, epochs + 1), desc=desc, unit="эп.",
+                dynamic_ncols=True, smoothing=0.01, mininterval=1.0,
+            )
+        else:
+            pbar = range(1, epochs + 1)
 
         t0 = time.time()
         try:
             for epoch in pbar:
                 self.model.train()
                 train_loss_sum = 0.0
-                for xb, yb in train_loader:
+                if fast_loader:
+                    perm = torch.randperm(n_train, device=self.device)
+                    batches = (
+                        (X_train_t[perm[i:i + batch_size]],
+                         Y_train_t[perm[i:i + batch_size]])
+                        for i in range(0, n_train, batch_size)
+                    )
+                else:
+                    batches = train_loader
+                for xb, yb in batches:
                     optimizer.zero_grad()
                     pred = self.model(xb)
                     loss = criterion(pred, yb)
                     loss.backward()
                     optimizer.step()
                     train_loss_sum += loss.item() * xb.size(0)
-                train_loss_avg = train_loss_sum / len(train_ds)
+                train_loss_avg = train_loss_sum / n_train
 
-                if epoch % log_every != 0 and epoch != 1:
+                if progress and epoch % log_every != 0 and epoch != 1:
                     pbar.set_postfix(train=f"{train_loss_avg:.2e}", refresh=False)
 
                 if epoch % log_every == 0 or epoch == 1:
@@ -184,28 +201,31 @@ class MLPApprox:
                         mark = " *" if improved else ""
                         log_f.write(
                             f"{epoch:9d} | {train_loss_avg:12.3e} | "
-                            f"{val_loss:12.3e} | {val_max:10.4f} | "
-                            f"{best_val_max:10.4f} | {cur_lr:9.2e} | "
+                            f"{val_loss:12.3e} | {val_max:10.3e} | "
+                            f"{best_val_max:10.3e} | {cur_lr:9.2e} | "
                             f"{patience_counter:9d}{mark}\n"
                         )
                         log_f.flush()
 
                     mark = "*" if improved else ""
-                    pbar.set_postfix(
-                        train=f"{train_loss_avg:.2e}", val=f"{val_loss:.2e}",
-                        vmax=f"{val_max:.4f}", best=f"{best_val_max:.4f}",
-                        lr=f"{cur_lr:.1e}", pat=f"{patience_counter}/{patience}",
-                        imp=mark,
-                    )
+                    if progress:
+                        pbar.set_postfix(
+                            train=f"{train_loss_avg:.2e}", val=f"{val_loss:.2e}",
+                            vmax=f"{val_max:.3e}", best=f"{best_val_max:.3e}",
+                            lr=f"{cur_lr:.1e}", pat=f"{patience_counter}/{patience}",
+                            imp=mark,
+                        )
 
                     if not improved and patience_counter >= patience:
                         if log_f is not None:
                             log_f.write(f"# Early stopping at epoch {epoch}\n")
                             log_f.flush()
-                        pbar.set_description(f"{desc} — early stop @ {epoch}")
+                        if progress:
+                            pbar.set_description(f"{desc} — early stop @ {epoch}")
                         break
         finally:
-            pbar.close()
+            if progress:
+                pbar.close()
             if log_f is not None:
                 log_f.close()
 
@@ -253,7 +273,7 @@ class MLPApprox:
         obj.model = MLP(layer_sizes).to(device=device, dtype=dt)
         obj.model.load_state_dict(ckpt['state_dict'])
         obj.norm_params = ckpt['norm_params']
-        obj.train_time = ckpt.get('train_time', None) # Безопасная загрузка
+        obj.train_time = ckpt.get('train_time', None)
         return obj
 
 def _load_samples(path):
@@ -408,7 +428,7 @@ def run(rpc, height, utm_to_wgs84, grid_data, samples_path='data/samples.npz',
                     print(f"\n>>> Обучение {name}")
                     approx = MLPApprox(hidden, dtype=dtype, device=device)
                     
-                    # Если есть чекпоинт (ПК выключился), продолжаем с него
+                    # Если есть чекпоинт, продолжаем с него
                     resume_from = best_arch_path if os.path.exists(best_arch_path) else None
                     
                     bs = 4096 if device == 'cuda' else 1024
@@ -447,7 +467,6 @@ def run(rpc, height, utm_to_wgs84, grid_data, samples_path='data/samples.npz',
                     'device': device,
                     'n_params': approx.n_params(),
                     'n_bytes': approx.n_bytes(),
-                    # Безопасное извлечение train_time
                     'train_time': approx.train_time if approx.train_time is not None else 0.0,
                     'test_stats': stats_test,
                     'border_stats': stats_border,

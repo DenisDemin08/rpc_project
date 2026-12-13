@@ -28,8 +28,16 @@ class AffineApprox(Approximator):
     def fit(self, x, y):
         x = np.asarray(x, dtype=float)
         y = np.asarray(y, dtype=float)
-        X = np.hstack([np.ones((len(x), 1)), x])            # (N, 3)
-        self.coef, *_ = np.linalg.lstsq(X, y, rcond=None)   # (3, 2)
+        x_mean = x.mean(axis=0)
+        x_scale = x.std(axis=0)
+        x_scale[x_scale == 0] = 1.0
+        Xs = np.hstack([np.ones((len(x), 1)), (x - x_mean) / x_scale])
+        coef_s, *_ = np.linalg.lstsq(Xs, y, rcond=None)
+
+        d = x.shape[1]
+        self.coef = np.empty((d + 1, y.shape[1]), dtype=float)
+        self.coef[0] = coef_s[0] - np.sum(coef_s[1:] * (x_mean / x_scale)[:, None], axis=0)
+        self.coef[1:] = coef_s[1:] / x_scale[:, None]
         return self
 
     def predict(self, x):
@@ -179,9 +187,7 @@ def run(rpc, height, utm_to_wgs84, grid_data,
         samples_path='data/samples.npz', output_dir='results'):
     from approx.chain import ReferenceChain
 
-    print("=" * 70)
     print("Этап 4. Классические способы аппроксимации")
-    print("=" * 70)
 
     os.makedirs(output_dir, exist_ok=True)
 

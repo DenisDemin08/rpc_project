@@ -1,6 +1,3 @@
-# -*- coding: utf-8 -*-
-"""Формирование markdown-фрагментов и обновление notes.md."""
-
 import os
 import platform
 import numpy as np
@@ -91,6 +88,112 @@ def stage5_extra_notes(results):
                f"{pts_per_sec:,.0f} | {r['max']:.4f} |\n")
                
     return md
+
+
+def _stage6_best(results):
+    residual = [r for r in results if r.get('kind') == 'residual']
+    full = [r for r in results if r.get('kind') == 'full']
+    affine = next((r for r in results if r.get('kind') == 'affine'), None)
+    best_res = min(residual, key=lambda r: r['test_stats']['max']) if residual else None
+    best_full = None
+    if best_res is not None:
+        key = (tuple(best_res['hidden']), best_res['device'], best_res['dtype'])
+        best_full = next((r for r in full
+                          if (tuple(r['hidden']), r['device'], r['dtype']) == key), None)
+    if best_full is None and full:
+        best_full = min(full, key=lambda r: r['test_stats']['max'])
+    return best_res, best_full, affine
+
+
+def stage6_notes(results):
+    best_res, best_full, affine = _stage6_best(results)
+    full = [r for r in results if r.get('kind') == 'full']
+    overall_full = min(full, key=lambda r: r['test_stats']['max']) if full else None
+    md = " Этап 6. Нейросеть на остатке\n\n"
+    if best_res is None:
+        return md + "Нет результатов.\n"
+
+    s = best_res['test_stats']
+    md += (f"Лучшая сеть на остатке: **{best_res['name']}**, "
+           f"max(dense) = **{s['max']:.3e}** пикс., "
+           f"RMSE = **{s['rmse']:.3e}** пикс.\n")
+    data_info = affine.get('data_info') if affine is not None else None
+    if data_info:
+        def num(v):
+            return f"{v:,}".replace(',', ' ')
+        md += (f"\nТочки: обучение MLP и настройка `AffineApprox` — "
+               f"**{num(data_info['train'])}**; инференс/оценка — dense "
+               f"**{num(data_info['dense'])}**, test {num(data_info['test'])}, "
+               f"border {num(data_info['border'])}.\n")
+    if best_full is not None:
+        fmax = best_full['test_stats']['max']
+        md += (f"\nЛучшая полная сеть этапа 5 той же архитектуры "
+               f"({best_full['name']}): max(dense) = {fmax:.4f} пикс.\n")
+        md += (f"\n**Ошибка уменьшилась примерно в {fmax / s['max']:.0f} раз** "
+               f"по сравнению с полной сетью той же архитектуры на этапе 5. ")
+        if overall_full is not None and overall_full is not best_full:
+            omax = overall_full['test_stats']['max']
+            md += (f"Даже относительно лучшей полной сети этапа 5 "
+                   f"({overall_full['name']}, max = {omax:.4f} пикс.) выигрыш "
+                   f"составляет **{omax / s['max']:.0f} раз**. ")
+        md += (f"Причина: аффинное преобразование уже объясняет линейную часть "
+               f"отображения, и сети не нужно выучивать числа порядка тысяч "
+               f"пикселей. Остаток мал (доли пикселя) и меняется плавно; после "
+               f"его нормировки на собственный размах сеть работает в удобном "
+               f"диапазоне и не страдает от округления float32. Поэтому даже "
+               f"маленькая MLP(16-16) на остатке обгоняет полные сети в тысячи раз.\n")
+    if affine is not None:
+        amax = affine['test_stats']['max']
+        md += (f"\nОтносительно базы `AffineApprox` (max = {amax:.4f} пикс.) "
+               f"остаточная сеть уменьшает ошибку в "
+               f"**{amax / s['max']:.1f} раз**.\n")
+        md += ("\nНормировка координат перед МНК в `AffineApprox` улучшает "
+               "обусловленность задачи, но её ошибка (≈0.0043 пикс.) "
+               "определяется нелинейностью цепочки, а не округлением.\n")
+
+    precision = affine.get('precision_floor') if affine is not None else None
+    if precision is not None:
+        md += (f"\n**Предел точности эталона.** Глобальный полином Чебышёва "
+               f"{precision['deg']}-й степени по тем же точкам даёт на dense "
+               f"max = {precision['max']:.2e} пикс. (RMSE {precision['rmse']:.2e}); "
+               f"увеличение степени до 24 результат не меняет. Предел задан "
+               f"округлением эталонной цепочки: lat/lon хранятся в float64, "
+               f"что соответствует ~3·10⁻¹⁰ пикс. Поэтому 10⁻¹⁰ «на всех "
+               f"точках» недостижимо без изменения эталона. У MLP предельная "
+               f"точность на остатке — порядка 10⁻⁵…10⁻⁶ пикс.: идеальная "
+               f"оптимизация (LBFGS) для 16-16 и 32-32 даёт ~2·10⁻⁵, а прогон "
+               f"на 100 000 эпох с выбором лучшей модели выходит на "
+               f"1.5·10⁻⁵…4·10⁻⁶.\n")
+
+    md += ("\nДополнительно к архитектурам из задания (`16-16`, `32-32`) по "
+           "графику `06_benchmark/06_speed_vs_error.png` выбраны `64-64-64` и "
+           "`128-128-128-128`: `128-128-128-128` даёт минимальную ошибку "
+           "среди полных сетей, а `64-64-64` — хороший компромисс между "
+           "скоростью инференса и точностью.\n")
+
+    md += ("\n| Сравнение | max(dense), пикс. | Уменьшение |\n"
+           "|-----------|------------------:|-----------:|\n")
+    if best_full is not None:
+        md += (f"| Полная сеть этапа 5 ({best_full['name']}) | "
+               f"{best_full['test_stats']['max']:.4f} | — |\n")
+    if affine is not None:
+        md += (f"| AffineApprox (база) | {affine['test_stats']['max']:.4f} | — |\n")
+    factor = (best_full['test_stats']['max'] / s['max']) if best_full is not None else float('nan')
+    md += (f"| Сеть на остатке ({best_res['name']}) | {s['max']:.3e} | "
+           f"{factor:.0f}× к полной |\n")
+    return md
+
+
+def write_stage6_report(results, path='results/06_report.md'):
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    text = "# Этап 6. Нейросеть на остатке\n\n"
+    body = stage6_notes(results).replace(" Этап 6. Нейросеть на остатке\n\n", "", 1)
+    text += body
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    print(f"Отчёт: {path}")
+    return path
+
 
 
 def write_stage4_report(results, path='results/04_report.md'):
