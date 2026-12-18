@@ -206,6 +206,57 @@ def write_stage4_report(results, path='results/04_report.md'):
     return path
 
 
+def stage7_notes(results):
+    """Краткий итог этапа 7 для notes.md."""
+    from approx.final import _fmt_err, _us_per_point
+
+    rows = results['rows']
+    speed = results['speed']
+    n_dense = results['data_info']['dense']
+
+    ref = next(r for r in rows if r['kind'] == 'reference')
+    aff = next(r for r in rows if r['kind'] == 'classic' and 'Affine' in r['name'])
+    bil = next(r for r in rows if r['kind'] == 'classic' and 'Bilinear' in r['name'])
+    full = next(r for r in rows if r['kind'] == 'full')
+    res = next(r for r in rows if r['kind'] == 'residual')
+
+    def find_speed(name, device='cpu'):
+        return next((s for s in speed if s['name'] == name and s['device'] == device), None)
+
+    sp_res_cpu = find_speed(res['name'], 'cpu')
+    sp_res_gpu = find_speed(res['name'], 'cuda')
+    sp_full_cpu = find_speed(full['name'], 'cpu')
+    sp_full_gpu = find_speed(full['name'], 'cuda')
+
+    ratio = full['stats_test']['max'] / res['stats_test']['max']
+
+    md = " Этап 7. Итоговое сравнение\n\n"
+    md += (f"Лучший способ: **{res['name']}** — max(test) = "
+           f"**{_fmt_err(res['stats_test']['max'])}** пикс., RMSE = "
+           f"{_fmt_err(res['stats_test']['rmse'])} пикс., max(border) = "
+           f"{_fmt_err(res['stats_border']['max'])} пикс. Полная сеть "
+           f"**{full['name']}** даёт max(test) = "
+           f"{_fmt_err(full['stats_test']['max'])} пикс.; выигрыш остатка — "
+           f"**{ratio:.0f}×**.\n")
+    md += (f"\nСкорость на {n_dense:,} точках: residual CPU "
+           f"{_us_per_point(sp_res_cpu['total'], n_dense):.3f} мкс/точка"
+           .replace(',', ' '))
+    if sp_res_gpu is not None:
+        md += (f", GPU {_us_per_point(sp_res_gpu['total'], n_dense):.3f} мкс/точка "
+               f"(H2D {sp_res_gpu['h2d']:.3f} с, вычисление "
+               f"{sp_res_gpu['compute']:.3f} с, D2H {sp_res_gpu['d2h']:.3f} с)")
+    md += (f"; полная сеть CPU "
+           f"{_us_per_point(sp_full_cpu['total'], n_dense):.3f} мкс/точка")
+    if sp_full_gpu is not None:
+        md += (f", GPU {_us_per_point(sp_full_gpu['total'], n_dense):.3f} мкс/точка")
+    md += (f". Эталон: {_us_per_point(ref['t_cpu'], n_dense):.3f} мкс/точка, "
+           f"Affine: {_us_per_point(aff['t_cpu'], n_dense):.3f}, "
+           f"Bilinear(256): {_us_per_point(bil['t_cpu'], n_dense):.3f}.\n")
+    md += ("\nВыходные файлы: `07_summary_table.md`, `07_memory_vs_error.png`, "
+           "`07_output_mosaic.png`, `output_reference.tif`, `07_conclusions.md`.\n")
+    return md
+
+
 def update_notes(path, sections):
     try:
         with open(path, 'r', encoding='utf-8') as f:

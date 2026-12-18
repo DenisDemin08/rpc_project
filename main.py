@@ -16,11 +16,12 @@ import approx.classic as stage4_classic
 import approx.mlp as stage5_mlp
 import approx.benchmark as stage5_extra
 import approx.residual as stage6_residual
+import approx.final as stage7_final
 from approx.chain import (create_samples, plot_error_map,
                           measure_timing, plot_timing, ReferenceChain)
 from approx.report import (stage2_notes, stage4_notes, stage5_notes, stage5_extra_notes,
-                           stage6_notes, write_stage4_report, write_stage6_report,
-                           update_notes)
+                           stage6_notes, stage7_notes, write_stage4_report,
+                           write_stage6_report, update_notes)
 
 
 def main():
@@ -82,6 +83,17 @@ def main():
     )
     write_stage6_report(stage6_results, path='results/06_report.md')
 
+    # Этап 7. Итоговое сравнение и выходное изображение
+    stage7_results = stage7_final.run(
+        rpc, height,
+        utm_to_wgs84=utm_data['utm_to_wgs84'],
+        grid_data=grid_data,
+        samples_path='data/samples.npz',
+        output_dir='results',
+        models_dir='models',
+        source_path='data/example.tiff',
+    )
+
     cuda_avail = torch.cuda.is_available()
     device_name = torch.cuda.get_device_name(0) if cuda_avail else '—'
     
@@ -91,6 +103,7 @@ def main():
         "STAGE4": stage4_notes(stage4_results),
         "STAGE5_EXTRA": stage5_extra_notes(stage5_extra_results), # <-- Доп. этап
         "STAGE6": stage6_notes(stage6_results),
+        "STAGE7": stage7_notes(stage7_results),
     })
 
     print("\nГотово: результаты сохранены в results/ и models/")
